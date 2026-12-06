@@ -102,6 +102,7 @@ export function ownerTurnsFrom(raw,provider){
   if(!turns.length)continue;
   if(turns.length>EVIDENCE_LIMITS.ownerTurnsPerSession){truncated=true;const excess=turns.length-EVIDENCE_LIMITS.ownerTurnsPerSession;turns.splice(0,excess);turnTimestamps.splice(0,excess);}
   const metadata={};
+  if(!cloudProviders.includes(provider)&&typeof session.sessionId==='string'&&/^[a-zA-Z0-9_-]{1,48}$/u.test(session.sessionId))metadata.sessionId=session.sessionId;
   if(cloudProviders.includes(provider)){
    Object.assign(metadata,cloudSessionMetadata(session),{turnTimestamps});
    if(typeof session.coverageNotes==='string')truncated=true;
@@ -146,8 +147,10 @@ export function cloudTurnCoverage(cloud,ownerSessions){
  return cloudProviders.map(provider=>{const retained=ownerSessions.filter(row=>row.provider===provider&&row.turns?.length),available=cloud.availableProviders?.includes(provider)||cloud.sessions.some(row=>row.provider===provider),failed=cloud.providerFailures?.[provider]>0;return {provider,status:retained.length?'included':available||failed?'unavailable':'not-found',sessions:retained.length,turns:retained.reduce((sum,row)=>sum+row.turns.length,0)};});
 }
 async function readChats(root,{signal,codexHome,claudeHome,importedChatsRoot,remote,previousUntil=null,refs=[]}){
- const codex=await readCodexChatContext({repositoryRoot:root,signal,configRoot:codexHome,maxSessions:EVIDENCE_LIMITS.ownerSessions,maxMessages:EVIDENCE_LIMITS.readMessages}).catch(()=>{signal?.throwIfAborted();return {provider:'codex',status:'unavailable',messages:[]};});
- const claude=await import('./claude-chat-context.mjs').then(m=>m.readClaudeChatContext({repositoryRoot:root,signal,configRoot:claudeHome,maxSessions:EVIDENCE_LIMITS.ownerSessions,maxMessages:EVIDENCE_LIMITS.readMessages})).catch(()=>{signal?.throwIfAborted();return {provider:'claude',status:'unavailable',messages:[]};});
+ const worktreeList=await git(root,['worktree','list','--porcelain','-z'],{signal,timeout:5000}).catch(()=>{signal?.throwIfAborted();return '';});
+ const worktreeRoots=worktreeList.split('\0').filter(field=>field.startsWith('worktree ')).map(field=>field.slice(9)).filter(folder=>folder!==root).slice(0,16);
+ const codex=await readCodexChatContext({repositoryRoot:root,worktreeRoots,signal,configRoot:codexHome,maxSessions:EVIDENCE_LIMITS.ownerSessions,maxMessages:EVIDENCE_LIMITS.readMessages}).catch(()=>{signal?.throwIfAborted();return {provider:'codex',status:'unavailable',messages:[]};});
+ const claude=await import('./claude-chat-context.mjs').then(m=>m.readClaudeChatContext({repositoryRoot:root,worktreeRoots,signal,configRoot:claudeHome,maxSessions:EVIDENCE_LIMITS.ownerSessions,maxMessages:EVIDENCE_LIMITS.readMessages})).catch(()=>{signal?.throwIfAborted();return {provider:'claude',status:'unavailable',messages:[]};});
  const repository=await readCloudOwnerTurns({repositoryRoot:root,signal,refs:refs.slice(0,CLOUD_OWNER_LIMITS.refs)}).catch(()=>{signal?.throwIfAborted();return {status:'unavailable',sessions:[],truncated:true};});
  const match=/^github\.com\/([^/]+)\/([^/]+)$/u.exec(remote??'');
  const imported=await readImportedCloudOwnerTurns({repositoryRoot:root,importedRoot:importedChatsRoot,signal,origin:match?{owner:match[1],repo:match[2]}:null}).catch(()=>{signal?.throwIfAborted();return {status:'unavailable',sessions:[],truncated:true};});

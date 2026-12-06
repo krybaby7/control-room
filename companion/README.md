@@ -179,6 +179,16 @@ reading a bounded regular file and copying only its validated model value into
 the fixed safe settings. Other personal settings are ignored. Missing model
 configuration uses the subscription default; unsafe configuration fails closed.
 
+## Project sync
+
+Home → **Sync now** enables ongoing collection for connected projects with registered PC folders. Use **Sync project** to pilot one project first. The companion looks at selected local Codex and Claude Code history on startup and periodically. A recorded turn checkpoint prioritizes checking for a new briefing when a project's existing Keep current policy permits it. A manual sync updates the session and Git facts even while the model is disabled. Briefing limits and provider policies still apply.
+
+On Windows, update the companion from the published site's **Download the PC app** using `install-personal-companion.ps1`. Close the old process before launching the reviewed package. The current-user connection, registered folders and private state remain in the existing profile. Open the project in Control Room to confirm the PC check-in and sync time. The iPad and phone use the same private Site sign-in.
+
+The PC keeps source transcripts in the providers' existing locations, a bounded resume index, and a private persistent outbox for undelivered observations. The Site receives session IDs, timestamps and available Git attribution, together with the local checkout and separately observed GitHub refs. An inaccessible provider or GitHub repository appears as incomplete. Old or deleted transcripts cannot be reconstructed from the index. GitHub comparison requires verified live refs, with the signed-in GitHub CLI available as a fallback for private repositories. Seeing the same commit can coexist with uncommitted PC changes and is distinct from inclusion in the GitHub default branch.
+
+Protocol 2 publishes authorized completed briefings as normal evidence versions with the dashboard closed. A missed response retries delivery of the original report. The owner's backup can retain observations; restore clears their live grants, as does disconnect. The existing briefing path remains available to protocol 1 clients.
+
 ## Project briefings
 
 A briefing is a short plain-language status report for the owner, written by
@@ -200,8 +210,8 @@ local paths are redacted before the single model call. The model receives no
 tools. Its JSON answer is validated against the shared briefing contract and
 must stay within 32,200 characters and 55,000 bytes. Version 4 records identities
 and final coverage for every folder; saved versions 1–3 project on read. The briefing is delivered through the same
-personal channel as analyses and saved by the owner's browser as immutable
-evidence; the private backup under the state directory keeps a copy.
+personal channel as analyses and saved as immutable evidence. Protocol 2 can
+save it with the dashboard closed. The private backup under the state directory keeps a copy.
 
 **Keep current.** When the owner switches it on for a project, the server
 records a policy (provider, minimum interval). While the companion is idle it

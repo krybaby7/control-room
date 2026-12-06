@@ -4,6 +4,7 @@ import {runCodexStructured} from './codex.mjs';
 import {runClaudeStructured} from './claude.mjs';
 import {withAnalysisSlot} from './analysis-run.mjs';
 import {briefingContentSchema,validateBriefingContent,validateProjectFraming,validateProjectBriefing,validatePreviousLedger,PROJECT_BRIEFING_VERSION,BRIEFING_MODELS} from '../shared/project-briefing.mjs';
+import {validateProjectSyncObservation,sameSyncFolders} from '../shared/project-sync.mjs';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const defaultRunners={
  codex:({prompt,signal})=>runCodexStructured({prompt,schema:briefingContentSchema,signal}),
@@ -11,7 +12,7 @@ const defaultRunners={
 };
 /** One bounded briefing: evidence pack, one model call under the shared single slot, strict validation.
  * Returns the briefing plus the work fingerprint the evidence was taken at. */
-export async function runProjectBriefing({root,repositories,requestId,provider,framing,origin='owner',previous=null},{signal,collect=collectBriefingEvidence,collectProject=collectProjectBriefingEvidence,runners=defaultRunners,now=()=>new Date().toISOString(),fetchRemote=true,codexHome,claudeHome,importedChatsRoot}={}){
+export async function runProjectBriefing({root,repositories,requestId,provider,framing,origin='owner',previous=null,projectSync=null},{signal,collect=collectBriefingEvidence,collectProject=collectProjectBriefingEvidence,runners=defaultRunners,now=()=>new Date().toISOString(),fetchRemote=true,codexHome,claudeHome,importedChatsRoot}={}){
  if(!['codex','claude'].includes(provider)||!['owner','auto'].includes(origin)||(repositories===undefined&&typeof root!=='string')||!UUID.test(requestId))throw new Error('Invalid finite project briefing.');
  const checkedFraming=validateProjectFraming(framing),checkedPrevious=previous===null?null:validatePreviousLedger(previous);
  if(checkedPrevious&&checkedPrevious.runId===requestId)throw new Error('Invalid finite project briefing.');
@@ -19,7 +20,14 @@ export async function runProjectBriefing({root,repositories,requestId,provider,f
   const deadline=AbortSignal.timeout(540000),bounded=signal?AbortSignal.any([signal,deadline]):deadline;bounded.throwIfAborted();
   const startedAt=now(),options={signal:bounded,now,fetchRemote,codexHome,claudeHome,importedChatsRoot,previous:checkedPrevious};
   let evidence;if(repositories!==undefined)evidence=await collectProject(repositories,options);else{evidence=await collect(root,options);if(!evidence.identities){evidence.identities=[{...evidence.identity,branch:evidence.branch}];evidence.summary.repositories=[{key:evidence.identity.key,name:evidence.identity.name,...Object.fromEntries(['local','cloud','chats','ownerTurns','cloudTurns'].filter(key=>evidence.summary[key]!==undefined).map(key=>[key,evidence.summary[key]]))}];}}
-  const prompt=buildBriefingPrompt({bundle:evidence.bundle,framing:checkedFraming,previous:checkedPrevious});
+  let observedGit=null;
+  if(projectSync){
+   const sync=validateProjectSyncObservation(projectSync);
+   if(sync.projectId===checkedFraming.projectId&&sameSyncFolders(sync.folders.map(folder=>folder.key),evidence.identities.map(identity=>identity.key))){
+    observedGit={checkedAt:sync.checkedAt,folders:sync.folders.map(({key,local,github})=>({key,local,github}))};
+   }
+  }
+  const prompt=buildBriefingPrompt({bundle:evidence.bundle,framing:checkedFraming,previous:checkedPrevious,observedGit});
   const result=await runners[provider]({prompt,signal:bounded});bounded.throwIfAborted();
   const content=validateBriefingContent(result.content);
   for(const row of content.intentions.filter(row=>row.source==='plan')){
