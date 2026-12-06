@@ -56,6 +56,55 @@ test('the project page briefing comes first and uses the assistant chosen in its
  await expect(briefing.getByRole('status').filter({hasText:'Waiting for your PC to start the briefing…'})).toBeVisible();await expectVisibleDisabledReason(page,brief,/A briefing is already running for this project\./);expect(folder.actions).toHaveLength(1);
 });
 
+test('Sync now shows independent PC and GitHub status, both provider sessions and stale data',async({page})=>{
+ test.setTimeout(90_000);
+ const folder=await registeredFolder(page);
+ await page.setViewportSize({width:768,height:1024});
+ await openFixture(page);await openRepositories(page);
+ const create=await createFromFolder(page,folder.name);
+ await create.getByRole('button',{name:'Create project',exact:true}).click();
+ await expect(folderCard(page,folder.name).getByRole('link',{name:folder.name,exact:true})).toBeVisible();
+ const project=(await workspace(page)).workspace.projects.find((row:{personalRepositoryKeys?:string[]})=>row.personalRepositoryKeys?.includes(folder.key));
+ expect(project).toBeTruthy();
+ await page.unroute('**/api/personal-repositories');
+ const actions:{action:string;requestId:string}[]=[];let online=true;
+ const checkedAt=new Date().toISOString(),head='a'.repeat(40);
+ await page.route('**/api/personal-repositories',async route=>{
+  if(route.request().method()==='POST')actions.push(route.request().postDataJSON());
+  const requestId=actions[0]?.requestId;
+  const observation={projectId:project.id,requestId,checkedAt,receivedAt:checkedAt,folders:[{
+   key:folder.key,name:folder.name,local:{branch:'feature/sync',head,dirty:true},
+   github:{status:'current',repository:'github.com/example/synthetic',branchHead:head,defaultBranch:'main',defaultHead:'b'.repeat(40),relationship:'same',integration:'not-included'},
+   sources:[
+    {provider:'codex',status:'available',sessions:[{id:'synthetic-codex-session',updatedAt:checkedAt,branch:'feature/sync',commit:head,lastCheckpointAt:null}]},
+    {provider:'claude',status:'partial',sessions:[{id:'synthetic-claude-session',updatedAt:checkedAt,branch:'feature/sync',commit:null,lastCheckpointAt:null}]},
+   ],
+  }]};
+  await route.fulfill({json:{configured:true,deviceId:'synthetic-pc',connected:true,online,lastSeenAt:checkedAt,
+   providers:{codex:{ready:true,detail:'ready'},claude:{ready:true,detail:'ready'}},repositories:folder.folders,jobs:[],policies:[],
+   companion:{protocol:2,kinds:['browse','analyze','brief'],legacy:false,lastSeenAt:checkedAt},
+   ...(requestId?{projectSync:{targets:[{projectId:project.id,requestId,repositoryKeys:[folder.key]}],observations:[observation]}}:{})
+  }});
+ });
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Sync now',exact:true}).click();
+ const card=page.getByRole('article',{name:project.name,exact:true});
+ await expect(card).toContainText('feature/sync · uncommitted changes');
+ await expect(card).toContainText('Same commit on this branch');
+ expect(actions).toEqual([{action:'sync-now',requestId:expect.any(String)}]);
+ await card.getByRole('button',{name:'Open project',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'PC and GitHub',exact:true})).toBeVisible();
+ await expect(page.getByRole('link',{name:'On GitHub',exact:true})).toHaveAttribute('href','https://github.com/example/synthetic');
+ await expect(page.getByText('Local commit is outside main', {exact:false})).toBeVisible();
+ await expect(page.getByText('History coverage is partial.',{exact:true})).toBeVisible();
+ await expect(page.locator('code[title="synthetic-codex-session"]')).toBeVisible();
+ await expect(page.locator('code[title="synthetic-claude-session"]')).toBeVisible();
+ online=false;
+ await page.reload();
+ await expect(page.getByText(/^Stale · Synced/u)).toBeVisible();
+});
+
 test('an uncertain project save prevents duplicate creation until its original outcome is checked',async({page})=>{
  const folder=await registeredFolder(page);await openFixture(page);await openRepositories(page);
  await page.route('**/api/workspace/mutations/*',route=>route.abort('failed'));const lost=await loseNextWorkspaceResponse(page);

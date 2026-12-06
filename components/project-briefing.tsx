@@ -10,6 +10,7 @@ import {firstDisabledReason,projectActionDisabledReason} from '@/lib/project-act
 import {useBriefingFeed,type BriefingFeed} from './briefing-feed';
 import {briefRequestReason,defaultBriefingProvider} from './briefing-actions';
 import {BriefingBasis,IntentionTrail,PlanChanges,ProjectMap} from './briefing-card';
+import {ContinuationPrompt,ProjectSyncDetails} from './project-sync';
 
 export interface ProjectBriefingProps {
  workspace:Workspace;revision:number;busy:boolean;project:Project;
@@ -63,5 +64,9 @@ export function ProjectBriefing({workspace,revision,busy,project,onCommand,onPro
  if(feed.expired)return null;
  const tile=feed.model.projects.find(row=>row.project.id===project.id);
  if(!tile)return <section className="project-briefing" aria-labelledby={`${id}-heading`}><header className="project-briefing-head"><h2 id={`${id}-heading`}>Briefing</h2></header><p className="home-quiet">This project is archived. Its saved briefings are kept; restore the project to brief it again.</p></section>;
- return <ProjectBriefingBody tile={tile} now={feed.model.now} feed={feed} busy={busy} loading={feed.snapshot.feeds.briefings.status==='loading'} onProjectFolders={onProjectFolders}/>;
+ return <>
+  <ProjectBriefingBody tile={tile} now={feed.model.now} feed={feed} busy={busy} loading={feed.snapshot.feeds.briefings.status==='loading'} onProjectFolders={onProjectFolders}/>
+  <ContinuationPrompt tile={tile}/>
+  <ProjectSyncDetails tile={tile} feed={feed} now={feed.model.now}/>
+ </>;
 }

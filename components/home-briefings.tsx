@@ -9,6 +9,7 @@ import {relativeTime} from '@/lib/dashboard/format';
 import {useBriefingFeed,type BriefingFeed} from './briefing-feed';
 import {briefRequestReason,defaultBriefingProvider} from './briefing-actions';
 import {HomeEmpty} from './home-view';
+import {ProjectSyncControl,ProjectSyncSummary} from './project-sync';
 
 export interface HomeBriefingsProps {
  workspace:Workspace;revision:number;busy:boolean;
@@ -40,6 +41,7 @@ export function HomeCard({tile,now,feed,busy,loading,onOpenProject,onProjectFold
   {view.lastFailure&&<p className="home-flag tone-bad">{view.lastFailure.standalone?view.lastFailure.reason:<>The last briefing did not finish: {view.lastFailure.reason}.</>}</p>}
   {report&&view.freshness.newWork&&<p className="home-flag tone-warn">There is new work since this briefing.</p>}
   {report&&view.recordedAt&&<p className="home-when">Briefed {relativeTime(view.recordedAt,now)}</p>}
+  <ProjectSyncSummary tile={tile} now={now}/>
   <footer className="home-card-actions">
    <button type="button" className="button primary" disabled={!!reason} aria-describedby={reason?`${id}-reason`:undefined} onClick={()=>{if(view.repositoryKey)void feed.brief(projectId,view.repositoryKey,provider);}}>{report?'Refresh briefing':'Brief this project'}</button>
    <button type="button" className="text-button" onClick={()=>onOpenProject(project)}>Open project</button>
@@ -54,6 +56,7 @@ export function HomeBriefings({workspace,revision,busy,onCommand,onOpenProject,o
  const {model}=feed,status=feed.snapshot.feeds.briefings.status;
  if(!model.projects.length)return <HomeEmpty/>;
  return <>
+  <ProjectSyncControl feed={feed} eligible={model.projects.some(tile=>tile.briefing.repositoryKey!==null)}/>
   <div className="home-cards">{model.projects.map(tile=><HomeCard key={tile.project.id} tile={tile} now={model.now} feed={feed} busy={busy} loading={status==='loading'} onOpenProject={onOpenProject} onProjectFolders={onProjectFolders} onNeedsYou={onNeedsYou}/>)}</div>
   {status==='failed'&&<p className="home-quiet" role="status">Saved briefings could not be read just now. Control Room tries again on its own.</p>}
  </>;

@@ -5,6 +5,7 @@ import type {DeviceConnectivity,RuntimeMetrics} from '../runtime/contracts.ts';
 import type {ChatContextMetadata,LocalAnalysisReport} from '../../shared/local-analysis.mjs';
 import type {GithubAnalysisReport} from '../../shared/github-analysis.mjs';
 import type {PersonalConnectorJob,PersonalConnectorView} from './contracts.ts';
+import {sameSyncFolders,type SavedProjectSync} from '../../shared/project-sync.mjs';
 import {validateProjectBriefing,type BriefingAreaState,type BriefingBend,type BriefingIntentionSource,type BriefingIntentionState,type BriefingStatusLevel,type ProjectBriefing} from '../../shared/project-briefing.mjs';
 import type {SavedProjectBriefing} from '../project-briefing-client.ts';
 import {getBlockers,getRecommendations} from '../planning.ts';
@@ -51,6 +52,7 @@ export interface BriefingView {
  unsaved:{requestId:string;briefingSha256:string}|null;
  status:{level:BriefingStatusLevel|null;label:string;tone:SignalTone};ledger:BriefingLedger;
  freshness:{newWork:boolean;detail:string|null;basedOnAt:string|null};evidenceLine:string;
+ sync?:{observation:SavedProjectSync|null;queued:boolean};
  repositories:{key:string;name:string}[];changedFolderNames:string[];evidenceCoverage:{key:string;name:string;line:string}[];
  providerLabel:string|null;originLabel:string|null;
  repositoryKey:string|null;repositoryName:string|null;repositoryChoices:{key:string;name:string}[];
@@ -238,14 +240,19 @@ function briefingView(project:Project,saved:SavedProjectBriefing[],_localReports
  const reportedRepositories=report?.repositories??(report?[report.repository]:[]);
  const changedFolderNames=report?repositories.filter(repository=>{const previous=reportedRepositories.find(row=>row.key===repository.key),live=connector?.repositories.find(row=>row.key===repository.key);return !previous||live&&(live.head!==previous.head||live.dirty!==previous.dirty);}).map(repository=>repository.name):[];
  const addedFolderNames=report?repositories.filter(repository=>!reportedRepositories.some(row=>row.key===repository.key)).map(row=>row.name):[];
- const newWork=changedFolderNames.length>0;
+ const syncTarget=connector?.projectSync?.targets.find(row=>row.projectId===project.id&&sameSyncFolders(row.repositoryKeys,boundKeys));
+ const synced=connector?.projectSync?.observations.find(row=>row.projectId===project.id&&sameSyncFolders(row.folders.map(folder=>folder.key),boundKeys))??null;
+ const sync=syncTarget?{observation:synced,queued:synced?.requestId!==syncTarget.requestId}:undefined;
+ const newSession=report&&synced?.folders.some(folder=>folder.sources.some(source=>source.sessions.some(session=>session.updatedAt>report.evidence.window.until)));
+ const newWork=changedFolderNames.length>0||Boolean(newSession);
  const state:BriefingView['state']=active?(active.status==='claimed'?'running':'queued'):report?'ready':'none';
  const requestHint=active?null:boundFolderUnavailable?'The linked folder is unavailable on your PC. Restore it under Advanced → Repositories before requesting a briefing.':connectorState!=='online'?(connectorState==='unconfigured'?'Connect your PC under Advanced → Repositories to brief this project.':connectorState==='disconnected'?'Reconnect your PC under Advanced → Repositories to brief this project.':'Start Control Room on your PC to brief this project.'):!repositoryKey?(choices.length?'Add the folders on your PC that belong to this project.':'Add this project\'s folder from its page first.'):!providers.some(row=>row.ready)?'Sign in to Codex or Claude Code on your PC first.':null;
  return {state,report,source:report?(useCompleted?'completed':'saved'):null,recordedAt:report?(useCompleted?report.run.completedAt:latestSaved!.recordedAt):null,version:useCompleted?null:latestSaved?.version??null,evidenceId:useCompleted?null:latestSaved?.evidenceId??null,
   unsaved:useCompleted?{requestId:completed!.requestId,briefingSha256:completed!.briefingSha256}:null,
   status:report?{level:report.status.level,...BRIEFING_STATUS[report.status.level]}:{level:null,label:state==='none'?'No briefing yet':'Briefing in progress',tone:state==='none'?'idle':'live'},
   ledger:ledgerOf(report),
-  freshness:{newWork,detail:newWork?`New commits, uncommitted changes or folders awaiting coverage: ${changedFolderNames.join(', ')}.${addedFolderNames.length?` Added since this briefing: ${addedFolderNames.join(', ')}.`:''}`:null,basedOnAt:report?.evidence.window.until??null},
+  sync,
+  freshness:{newWork,detail:changedFolderNames.length?`New commits, uncommitted changes or folders awaiting coverage: ${changedFolderNames.join(', ')}.${addedFolderNames.length?` Added since this briefing: ${addedFolderNames.join(', ')}.`:''}`:newSession?'A coding session has new activity since this briefing.':null,basedOnAt:report?.evidence.window.until??null},
   repositories,changedFolderNames,evidenceCoverage:(report?.evidence.repositories??[]).map(row=>({key:row.key,name:row.name,line:evidenceLine({...report!,evidence:{...report!.evidence,...row,repositories:[row]}})})),
   evidenceLine:report?evidenceLine(report):'',providerLabel:report?PROVIDER_LABELS[report.run.provider]:null,originLabel:report?(report.run.origin==='auto'?'kept current automatically':'on your request'):null,
   repositoryKey,repositoryName,repositoryChoices:boundFolderUnavailable?[]:choices,policy:policy?{repositoryKey:policy.repositoryKey,provider:policy.provider,enabled:policy.enabled,minIntervalMinutes:policy.minIntervalMinutes,lastBriefAt:policy.lastBriefAt}:null,

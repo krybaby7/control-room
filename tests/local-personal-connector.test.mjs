@@ -91,7 +91,7 @@ test('idle and active polls declare the finite companion protocol',async()=>{
  try{
   connector=await createPersonalConnector({config,stateDirectory:dir,pollIntervalMs:1000,picker:async()=>picked,fetch:async(url,options)=>{const body=JSON.parse(options.body);if(body.action==='poll'){polls.push(body);if(polls.length===2)announceActive();return new Response(JSON.stringify({job:polls.length===1?{id,kind:'browse',expiresAt:new Date(Date.now()+60000).toISOString()}:null}));}return new Response(JSON.stringify({ok:true}));}});
   connector.start();await activePoll;finishPick({status:'cancelled'});await connector.close();
-  assert.ok(polls.length>=2);for(const poll of polls)assert.deepEqual(poll.companion,{protocol:1,kinds:['browse','analyze','brief']});
+  assert.ok(polls.length>=2);for(const poll of polls)assert.deepEqual(poll.companion,{protocol:2,kinds:['browse','analyze','brief']});
  }finally{finishPick?.({status:'cancelled'});await connector?.close();await rm(dir,{recursive:true,force:true});}
 });
 for(const offline of [false,true])test('unknown work fails immediately with durable delivery retry '+offline,async()=>{

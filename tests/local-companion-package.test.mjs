@@ -28,6 +28,6 @@ test('downloaded connector loads its complete protocol import closure without ch
   const connector=await import(pathToFileURL(join(directory,'companion/personal-connector.mjs')).href);
   assert.equal(typeof connector.createPersonalConnector,'function');
   const protocol=await import(pathToFileURL(join(directory,'shared/personal-repository.mjs')).href);
-  assert.equal(protocol.PERSONAL_COMPANION_PROTOCOL,1);
+  assert.equal(protocol.PERSONAL_COMPANION_PROTOCOL,2);
  }finally{await rm(directory,{recursive:true,force:true});}
 });

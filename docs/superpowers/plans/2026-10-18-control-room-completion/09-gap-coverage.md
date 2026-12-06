@@ -1,5 +1,7 @@
 # Control Room Audit Gap Coverage
 
+The [intention-led sync increment](../2026-12-06-intent-led-project-sync.md) connects the existing personal PC transport to owner-activated Claude Code and Codex session observations, local/GitHub status and browser-independent briefing saves. This advances the PC collector and project evidence gaps for the selected projects. Tests exercise synthetic data and restart/uncertain-delivery cases. Live private publication, upgraded Windows background operation, provider execution and physical-device readback remain separate acceptance gates.
+
 ## Project-wide briefing coverage line - 2026-10-28
 
 The bounded display fix on `fix/project-coverage-line` from `main` `270e403` aggregates version 4 multi-folder evidence in the project's briefing coverage line. Project-wide owner turns, individual folder lines and exact single-folder/version 1-3 output remain intact. Explicit `gpt-6.1-sol` implementation/review selections were accepted. The validated synthetic regression fails against the original model; 99 affected in-process tests pass, as do typecheck and lint (zero errors, 15 existing warnings). Installation, default test workers and build are blocked by `spawn EPERM`; Git-index permissions prevent commits. See [the verification record](../../verification/2026-10-28-project-coverage-line.md). No contract, stored data, companion, server, startup import, deployment or unrelated gap status changes.

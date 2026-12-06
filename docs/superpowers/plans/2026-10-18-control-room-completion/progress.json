@@ -1,4 +1,15 @@
 {
+  "intentLedProjectSync": {
+    "status": "implemented_pending_hosted_acceptance",
+    "localVerification": "Node 24 locked install, production build, typecheck, lint with zero errors, 66 focused tests, and one tablet-size Chrome journey against isolated fixtures. The companion suite passed before the final session budget regression, which passed in the focused run. A real Windows dry run found both providers on one registered folder; live GitHub refs were observed. Broader Windows suite encountered fixture and ACL failures in other suites and was stopped while an unrelated history fixture was still waiting. GitHub CI and hosted acceptance remain pending.",
+    "base": "e79263731d4e033ed92c456519eb26d390228cd4",
+    "branch": "feat/intent-led-project-sync",
+    "plan": "../2026-12-06-intent-led-project-sync.md",
+    "acceptedModel": "gpt-6.1-sol",
+    "implementationWorkers": ["/root/implementation_worker", "/root/git_observation", "/root/briefing_publication"],
+    "reviewWorker": "/root/sync_review",
+    "liveAcceptance": "Pending private publication, Windows companion upgrade, an authorized one-project pilot with both providers, and physical mobile readback. Automatic inference relies on explicit per-project owner policy."
+  },
   "projectCoverageLine": {
     "date": "2026-10-28",
     "base": "270e403",

@@ -142,6 +142,7 @@ export interface BriefingFeed {
  brief:(projectId:string,repositoryKey:string,provider:'codex'|'claude')=>Promise<void>;
  keepCurrent:(projectId:string,repositoryKey:string,provider:'codex'|'claude',enabled:boolean)=>Promise<void>;
  retrySave:(projectId:string)=>Promise<void>;
+ syncNow:(projectId?:string)=>Promise<void>;
  notices:Record<string,BriefingNotice>;working:Record<string,boolean>;choosingFolder:boolean;
 }
 /** The owner feeds behind every briefing view (Home, project pages, Needs you and Mission control).
@@ -181,8 +182,14 @@ export function useBriefingFeed({workspace,revision,busy,onCommand,readSnapshot,
   catch(error){notify(projectId,{message:error instanceof Error?error.message:'The change could not be confirmed.',tone:'bad'});}
   finally{setWorking(projectId,false);}
  },[notify,setWorking,refreshSoon]);
+ const syncNow=useCallback(async(projectId?:string)=>{
+  const key=projectId??'@sync';setWorking(key,true);
+  try{await sender.current({action:'sync-now',requestId:crypto.randomUUID(),...(projectId?{projectId}:{})});notify(key,null);refreshSoon();}
+  catch(error){notify(key,{message:error instanceof Error?error.message:'Sync could not be requested.',tone:'bad'});}
+  finally{setWorking(key,false);}
+ },[notify,setWorking,refreshSoon]);
  const retrySave=useCallback((projectId:string)=>saveCompleted(projectId,true),[saveCompleted]);
  const refresh=useCallback(()=>source.refresh(),[source]);
  const choosingFolder=snapshot.connector?.jobs.some(job=>job.kind==='browse'&&(job.status==='queued'||job.status==='claimed'))??false;
- return {expired,model,snapshot,refresh,brief,keepCurrent,retrySave,notices:{...notices,...sharedSaves.notices},working:{...working,...sharedSaves.working},choosingFolder};
+ return {expired,model,snapshot,refresh,brief,keepCurrent,retrySave,syncNow,notices:{...notices,...sharedSaves.notices},working:{...working,...sharedSaves.working},choosingFolder};
 }

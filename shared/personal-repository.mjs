@@ -1,16 +1,17 @@
 import {validateLocalAnalysis} from './local-analysis.mjs';
 import {validateProjectBriefing,validateCompactPlan,validateProjectFraming,BRIEFING_MODELS} from './project-briefing.mjs';
+import {PROJECT_SYNC_PROTOCOL,sameSyncFolders,validateProjectSyncObservation,validateProjectSyncState} from './project-sync.mjs';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u,KEY=/^[A-Za-z0-9_-]{1,128}$/u,HASH=/^[a-f0-9]{64}$/u,HEAD=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const statuses=['queued','claimed','completed','failed','cancelled'],providers=['codex','claude'],kinds=['browse','analyze','brief'];
 /** Protocol 0 is the undeclared, browse/analyze-only legacy PC app. */
-export const PERSONAL_COMPANION_PROTOCOL=1;
+export const PERSONAL_COMPANION_PROTOCOL=PROJECT_SYNC_PROTOCOL;
 export const PERSONAL_COMPANION_KINDS=Object.freeze(['browse','analyze','brief']);
 const minimumProtocol=Object.freeze({browse:0,analyze:0,brief:1});
 /** briefMs bounds one claimed briefing (fetch, chats and one model call); policies are per repository. */
 export const PERSONAL_LIMITS=Object.freeze({repositories:16,claimMs:300000,briefMs:600000,queueMs:600000,bodyBytes:65536,stateBytes:500000,policies:16,minIntervalMinutes:30,maxIntervalMinutes:1440,defaultIntervalMinutes:120});
-const requestKeys=['id','kind','status','createdAt','expiresAt','claimedAt','projectId','repositoryKey','repositoryKeys','provider','requestedModel','report','reportSha256','error','errorDetail','consumedAt','origin','plan','framing','briefing','fingerprint'];
-const briefOnly=['repositoryKeys','origin','plan','framing','briefing','fingerprint'];
+const requestKeys=['id','kind','status','createdAt','expiresAt','claimedAt','projectId','repositoryKey','repositoryKeys','provider','requestedModel','report','reportSha256','error','errorDetail','consumedAt','origin','plan','framing','briefing','fingerprint','connectionEpoch'];
+const briefOnly=['repositoryKeys','origin','plan','framing','briefing','fingerprint','connectionEpoch'];
 function fail(){throw new Error('Personal repository request is invalid.');}
 function obj(v,keys,required=keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||required.some(k=>!Object.hasOwn(v,k)))fail();return v;}
 function text(v,max,pattern){if(typeof v!=='string'||!v.trim()||v.length>max||/[\x00-\x1f\x7f]/u.test(v)||pattern&&!pattern.test(v))fail();return v;}
@@ -46,9 +47,9 @@ function parsePolicy(v){
 export function parsePolicies(v){if(!Array.isArray(v)||v.length>PERSONAL_LIMITS.policies)fail();for(const p of v)parsePolicy(p);if(v.some((p,i)=>v.some((q,k)=>k!==i&&(p.repositoryKeys||q.repositoryKeys?p.projectId===q.projectId:p.repositoryKey===q.repositoryKey))))fail();return structuredClone(v);}
 export function parseOwnerAction(v){
  obj(v,['action','requestId','projectId','repositoryKey','provider','runId','reportSha256','enabled','minIntervalMinutes'],['action']);
- const shapes={browse:['action','requestId'],analyze:['action','requestId','projectId','repositoryKey','provider'],brief:['action','requestId','projectId','repositoryKey','provider'],cancel:['action','requestId'],disconnect:['action'],connect:['action'],'clear-finished':['action'],ack:['action','requestId','runId','reportSha256'],'keep-current':['action','repositoryKey','projectId','provider','enabled','minIntervalMinutes']};
+ const shapes={'sync-now':['action','requestId','projectId'],browse:['action','requestId'],analyze:['action','requestId','projectId','repositoryKey','provider'],brief:['action','requestId','projectId','repositoryKey','provider'],cancel:['action','requestId'],disconnect:['action'],connect:['action'],'clear-finished':['action'],ack:['action','requestId','runId','reportSha256'],'keep-current':['action','repositoryKey','projectId','provider','enabled','minIntervalMinutes']};
  const keys=shapes[v.action];if(!keys)fail();
- obj(v,keys,['brief','keep-current'].includes(v.action)?keys.filter(k=>!['minIntervalMinutes','repositoryKey'].includes(k)):keys);
+ obj(v,keys,v.action==='sync-now'?['action','requestId']:['brief','keep-current'].includes(v.action)?keys.filter(k=>!['minIntervalMinutes','repositoryKey'].includes(k)):keys);
  if(Object.hasOwn(v,'requestId'))text(v.requestId,36,UUID);if(Object.hasOwn(v,'projectId'))text(v.projectId,128,ID);if(Object.hasOwn(v,'repositoryKey'))text(v.repositoryKey,128,KEY);
  if(Object.hasOwn(v,'provider')&&!providers.includes(v.provider))fail();if(Object.hasOwn(v,'runId'))text(v.runId,36,UUID);if(Object.hasOwn(v,'reportSha256'))text(v.reportSha256,64,HASH);
  if(Object.hasOwn(v,'enabled'))bool(v.enabled);
@@ -56,8 +57,8 @@ export function parseOwnerAction(v){
  return structuredClone(v);
 }
 export function parseDeviceAction(v){
- obj(v,['action','requestId','projectId','repositoryKey','providers','repositories','report','briefing','fingerprint','error','companion'],['action']);
- const shapes={poll:['action','providers','repositories','companion'],complete:['action','requestId','repositories','report','briefing','fingerprint'],fail:['action','requestId','error'],'auto-brief':['action','requestId','projectId','repositoryKey','fingerprint','companion']};
+ obj(v,['action','requestId','projectId','repositoryKey','providers','repositories','report','briefing','fingerprint','error','companion','observation'],['action']);
+ const shapes={'sync-observation':['action','requestId','observation'],poll:['action','providers','repositories','companion'],complete:['action','requestId','repositories','report','briefing','fingerprint'],fail:['action','requestId','error'],'auto-brief':['action','requestId','projectId','repositoryKey','fingerprint','companion']};
  const keys=shapes[v.action];if(!keys)fail();
  obj(v,keys,v.action==='poll'?['action']:v.action==='complete'?['action','requestId']:v.action==='auto-brief'?['action','requestId','fingerprint']:keys);if(v.action==='auto-brief'&&!v.projectId&&!v.repositoryKey)fail();if(Object.hasOwn(v,'projectId'))text(v.projectId,128,ID);
  if(Object.hasOwn(v,'requestId'))text(v.requestId,36,UUID);if(Object.hasOwn(v,'repositoryKey'))text(v.repositoryKey,128,KEY);
@@ -65,6 +66,7 @@ export function parseDeviceAction(v){
  if(Object.hasOwn(v,'companion'))parseCompanionDeclaration(v.companion);
  if(Object.hasOwn(v,'report'))validateLocalAnalysis(v.report);if(Object.hasOwn(v,'briefing'))validateProjectBriefing(v.briefing);
  if(Object.hasOwn(v,'fingerprint'))text(v.fingerprint,64,HASH);
+ if(v.action==='sync-observation')validateProjectSyncObservation(v.observation);
  if(v.action==='complete'&&Object.hasOwn(v,'report')&&Object.hasOwn(v,'briefing'))fail();
  if(Object.hasOwn(v,'error')&&!['cancelled','folder_unavailable','provider_unavailable','analysis_failed','interrupted','unsupported'].includes(v.error))fail();
  return structuredClone(v);
@@ -83,7 +85,7 @@ function validateRequest(j){
  obj(j,requestKeys,['id','kind','status','createdAt','expiresAt','claimedAt']);
  text(j.id,36,UUID);if(!kinds.includes(j.kind)||!statuses.includes(j.status))fail();stamp(j.createdAt);stamp(j.expiresAt);if(j.claimedAt!==null)stamp(j.claimedAt);
  const model=j.kind==='browse'?[]:['projectId','repositoryKey','repositoryKeys','provider','requestedModel'];
- if(j.kind==='browse'&&['projectId','repositoryKey','repositoryKeys','provider','requestedModel','report','briefing','reportSha256','consumedAt','plan','framing','origin','fingerprint'].some(k=>Object.hasOwn(j,k)))fail();
+ if(j.kind==='browse'&&['projectId','repositoryKey','repositoryKeys','provider','requestedModel','report','briefing','reportSha256','consumedAt','plan','framing','origin','fingerprint','connectionEpoch'].some(k=>Object.hasOwn(j,k)))fail();
  if(model.length){text(j.projectId,128,ID);text(j.repositoryKey,128,KEY);if(!providers.includes(j.provider)||j.requestedModel!==modelFor(j.provider))fail();}
  if(j.kind==='analyze'){
   if(briefOnly.some(k=>Object.hasOwn(j,k)))fail();
@@ -91,6 +93,7 @@ function validateRequest(j){
   else if(j.reportSha256||j.consumedAt||j.status==='completed')fail();
  }
  if(j.kind==='brief'){
+  if(Object.hasOwn(j,'connectionEpoch')&&(!Number.isSafeInteger(j.connectionEpoch)||j.connectionEpoch<0))fail();
   if(Object.hasOwn(j,'repositoryKeys')&&folderKeys(j.repositoryKeys)[0]!==j.repositoryKey)fail();
   if(Object.hasOwn(j,'report')||!['owner','auto'].includes(j.origin))fail();
   // Legacy plans remain unchanged so historical state and export digests stay verifiable.
@@ -105,12 +108,13 @@ function validateRequest(j){
  if(Object.hasOwn(j,'errorDetail'))text(j.errorDetail,256);
 }
 export function validatePersonalState(v){
- obj(v,['version','deviceId','connected','epoch','lastSeenAt','providers','repositories','requests','policies','companion'],['version','deviceId','connected','epoch','lastSeenAt','providers','repositories','requests']);
+ obj(v,['version','deviceId','connected','epoch','lastSeenAt','providers','repositories','requests','policies','companion','projectSync'],['version','deviceId','connected','epoch','lastSeenAt','providers','repositories','requests']);
  if(v.version!==1||!Number.isSafeInteger(v.epoch)||v.epoch<0)fail();text(v.deviceId,128,ID);bool(v.connected);if(v.lastSeenAt!==null)stamp(v.lastSeenAt);parseProviders(v.providers);parseRepositories(v.repositories);
  if(!Array.isArray(v.requests))fail();for(const j of v.requests)validateRequest(j);
  if(new Set(v.requests.map(j=>j.id)).size!==v.requests.length)fail();
  if(Object.hasOwn(v,'policies'))parsePolicies(v.policies);
  if(Object.hasOwn(v,'companion'))validateCompanionSeen(v.companion);
+ if(Object.hasOwn(v,'projectSync'))validateProjectSyncState(v.projectSync);
  if(new TextEncoder().encode(JSON.stringify(v)).byteLength>PERSONAL_LIMITS.stateBytes)fail();
  return structuredClone(v);
 }
@@ -125,7 +129,17 @@ export function transitionPersonalState(raw,action,now,actor,context={}){
  if(actor==='owner'){
   if(a.action==='clear-finished'){s.requests=s.requests.filter(j=>['queued','claimed'].includes(j.status)||j.status==='completed'&&hasResult(j)&&!j.consumedAt);return s;}
   if(a.action==='connect'){if(!s.connected){s.connected=true;s.epoch++;}return s;}
-  if(a.action==='disconnect'){s.connected=false;s.epoch++;for(const j of s.requests)if(['queued','claimed'].includes(j.status)){j.status='cancelled';j.error='disconnected';}return s;}
+  if(a.action==='disconnect'){s.connected=false;s.epoch++;delete s.projectSync;for(const j of s.requests)if(['queued','claimed'].includes(j.status)){j.status='cancelled';j.error='disconnected';}return s;}
+  if(a.action==='sync-now'){
+   if(!s.connected||!context.syncTargets?.length)throw new Error('Connect your PC and add a registered folder first.');
+   const sync=s.projectSync??={targets:[],observations:[]};
+   if(sync.targets.some(target=>target.requestId===a.requestId))return s;
+   const updates=context.syncTargets.filter(target=>!a.projectId||target.projectId===a.projectId);
+   if(!updates.length)throw new Error('This project has no registered folders available.');
+   sync.targets=sync.targets.filter(target=>!updates.some(update=>update.projectId===target.projectId));
+   sync.targets.push(...updates.map(target=>({...target,requestId:a.requestId})));
+   return s;
+  }
   if(a.action==='keep-current'){
    if(a.repositoryKey&&!s.repositories.some(r=>r.key===a.repositoryKey))fail();
    const repositoryKeys=projectedKeys(context,a.repositoryKey);if(repositoryKeys.some(key=>!s.repositories.some(r=>r.key===key)))fail();
@@ -142,7 +156,20 @@ export function transitionPersonalState(raw,action,now,actor,context={}){
   if(job){if(job.kind!==a.action||a.action!=='browse'&&(job.projectId!==a.projectId||a.repositoryKey&&!(job.repositoryKeys??[job.repositoryKey]).includes(a.repositoryKey)||job.provider!==a.provider))fail();return s;}
   if(a.action!=='browse'&&a.repositoryKey&&!s.repositories.some(r=>r.key===a.repositoryKey))fail();
   const framing=a.action==='brief'?requireProjectFraming(context,a.projectId):null;const repositoryKeys=a.action==='brief'?projectedKeys(context,a.repositoryKey):null;if(repositoryKeys?.some(key=>!s.repositories.some(r=>r.key===key)))fail();
-  s.requests.push({id:a.requestId,kind:a.action,status:'queued',createdAt:now,expiresAt:new Date(Date.parse(now)+PERSONAL_LIMITS.queueMs).toISOString(),claimedAt:null,...(a.action==='browse'?{}:{projectId:a.projectId,repositoryKey:a.repositoryKey,provider:a.provider,requestedModel:modelFor(a.provider)}),...(a.action==='brief'?{origin:'owner',framing,repositoryKey:repositoryKeys[0],repositoryKeys}:{})});
+  s.requests.push({id:a.requestId,kind:a.action,status:'queued',createdAt:now,expiresAt:new Date(Date.parse(now)+PERSONAL_LIMITS.queueMs).toISOString(),claimedAt:null,...(a.action==='browse'?{}:{projectId:a.projectId,repositoryKey:a.repositoryKey,provider:a.provider,requestedModel:modelFor(a.provider)}),...(a.action==='brief'?{origin:'owner',connectionEpoch:s.epoch,framing,repositoryKey:repositoryKeys[0],repositoryKeys}:{})});
+  return s;
+ }
+ if(a.action==='sync-observation'){
+  const {observation}=a,sync=s.projectSync;
+  const target=sync?.targets.find(entry=>entry.projectId===observation.projectId);
+  const current=context.syncTargets?.find(entry=>entry.projectId===observation.projectId);
+  if(!s.connected||(s.companion?.protocol??0)<PROJECT_SYNC_PROTOCOL||!target||!current||a.requestId!==target.requestId||!sameSyncFolders(target.repositoryKeys,current.repositoryKeys)||!sameSyncFolders(current.repositoryKeys,observation.folders.map(folder=>folder.key)))throw new Error('Project sync permission or folder selection changed.');
+  if(Date.parse(observation.checkedAt)>Date.parse(now)+5*60_000)throw new Error('The PC clock is ahead of the Site.');
+  const prior=sync.observations.find(entry=>entry.projectId===observation.projectId);
+  if(prior?.requestId===a.requestId&&observation.checkedAt<=prior.checkedAt)return s;
+  const saved={...observation,requestId:a.requestId,receivedAt:now};
+  sync.observations=sync.observations.filter(entry=>entry.projectId!==observation.projectId);
+  sync.observations.push(saved);
   return s;
  }
  if(!['poll','auto-brief'].includes(a.action)){const terminal=s.requests.find(j=>j.id===a.requestId);if(terminal&&['failed','cancelled'].includes(terminal.status))return s;}
@@ -159,7 +186,7 @@ export function transitionPersonalState(raw,action,now,actor,context={}){
   const framing=requireProjectFraming(context,policy.projectId);
   policy.lastAttemptAt=now;
   const capable=personalCompanionCanRun('brief',s.companion);
-  const job={id:a.requestId,kind:'brief',status:capable?'claimed':'queued',createdAt:now,expiresAt:claimWindow('brief'),claimedAt:capable?now:null,projectId:policy.projectId,repositoryKey:projectedKeys(context,policy.repositoryKey)[0],repositoryKeys:projectedKeys(context,policy.repositoryKey),provider:policy.provider,requestedModel:modelFor(policy.provider),origin:'auto',framing,fingerprint:a.fingerprint};
+  const job={id:a.requestId,kind:'brief',status:capable?'claimed':'queued',createdAt:now,expiresAt:claimWindow('brief'),claimedAt:capable?now:null,projectId:policy.projectId,repositoryKey:projectedKeys(context,policy.repositoryKey)[0],repositoryKeys:projectedKeys(context,policy.repositoryKey),provider:policy.provider,requestedModel:modelFor(policy.provider),origin:'auto',connectionEpoch:s.epoch,framing,fingerprint:a.fingerprint};
   if(!capable)outdated(job,s.companion);s.requests.push(job);
   return s;
  }

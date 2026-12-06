@@ -1,5 +1,7 @@
 import {initialPersonalState,parseOwnerAction,parseDeviceAction,transitionPersonalState,validatePersonalState,personalCompanionCanRun,type PersonalState,type PersonalOwnerAction,type PersonalJob} from '../shared/personal-repository.mjs';
 import {projectFraming,validateProjectBriefing,PROJECT_BRIEFING_MARKER,type ProjectFraming} from '../shared/project-briefing.mjs';
+import {PROJECT_SYNC_PROTOCOL,sameSyncFolders,type ProjectSyncScope} from '../shared/project-sync.mjs';
+import type {Workspace} from './types.ts';
 import {canonical,contentHash} from './canonical-json.ts';
 import type {SqlDatabase} from './workspace-store.ts';
 import {readCurrent} from './workspace-store.ts';
@@ -13,6 +15,12 @@ export interface PersonalConnectorConfiguration {version:1;ownerId:string;device
 export function parsePersonalConfiguration(raw:unknown):PersonalConnectorConfiguration|null{try{if(typeof raw!=='string'||raw.length>2048)return null;const v=JSON.parse(raw);if(!v||Object.keys(v).sort().join(',')!=='deviceId,keyHash,ownerId,siteOrigin,version'||v.version!==1||typeof v.ownerId!=='string'||!v.ownerId||v.ownerId.length>256||typeof v.deviceId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(v.deviceId)||typeof v.keyHash!=='string'||!/^[a-f0-9]{64}$/u.test(v.keyHash))return null;const u=new URL(v.siteOrigin);if(u.protocol!=='https:'||u.origin!==v.siteOrigin||u.username||u.password)return null;return v;}catch{return null;}}
 interface StateRow {row_revision:number;payload_json:string;content_hash:string;last_seen_at:string|null}
 async function current(db:SqlDatabase,c:PersonalConnectorConfiguration):Promise<{state:PersonalState;row:StateRow|null}>{const row=await db.prepare('SELECT row_revision,payload_json,content_hash,last_seen_at FROM personal_repository_state WHERE user_id=? AND id=? AND archived_at IS NULL').bind(c.ownerId,c.deviceId).first<StateRow>();if(!row)return{state:initialPersonalState(c.deviceId),row:null};const state=validatePersonalState(JSON.parse(row.payload_json));if(state.deviceId!==c.deviceId||await contentHash(canonical(state))!==row.content_hash)throw new RequestError('Personal PC state could not be verified.',409);return{state,row};}
+function currentSyncScopes(workspace:Workspace,registered?:ReadonlySet<string>):ProjectSyncScope[]{
+ return workspace.projects.flatMap(project=>{
+  const repositoryKeys=project.personalRepositoryKeys??(project.personalRepositoryKey?[project.personalRepositoryKey]:[]);
+  return project.archivedAt===null&&repositoryKeys.length&&(!registered||repositoryKeys.every(key=>registered.has(key)))?[{projectId:project.id,repositoryKeys:[...repositoryKeys]}]:[];
+ });
+}
 /** Owner projection: results are exposed once as `completedReport`/`completedBriefing`; framing and bodies never ride along in the job list. */
 export async function personalOwnerView(db:SqlDatabase,c:PersonalConnectorConfiguration,now:string){
  const {state,row}=await current(db,c);const lastSeenAt=row?.last_seen_at??state.lastSeenAt;
@@ -20,6 +28,7 @@ export async function personalOwnerView(db:SqlDatabase,c:PersonalConnectorConfig
  const briefed=state.requests.find(j=>j.kind==='brief'&&j.status==='completed'&&j.briefing&&!j.consumedAt);
  return {configured:true,deviceId:c.deviceId,connected:state.connected,online:state.connected&&lastSeenAt!==null&&Date.parse(now)-Date.parse(lastSeenAt)<20000,lastSeenAt,providers:state.providers,repositories:state.repositories,
   companion:state.companion?{...state.companion,lastSeenAt}:null,
+  ...(state.projectSync?{projectSync:state.projectSync}:{}),
   jobs:state.requests.map(({report,briefing,plan,framing,...job})=>{void report;void briefing;void plan;void framing;return job;}),
   policies:(state.policies??[]).map(({lastFingerprint,...policy})=>{void lastFingerprint;return policy;}),
   completedReport:completed?{requestId:completed.id,projectId:completed.projectId!,report:completed.report!,reportSha256:completed.reportSha256!}:null,
@@ -35,7 +44,17 @@ async function savedResultMatches(db:SqlDatabase,owner:string,a:Extract<Personal
 export async function changePersonalState(db:SqlDatabase,c:PersonalConnectorConfiguration,input:unknown,actor:'owner'|'device',now:string){const action=actor==='owner'?parseOwnerAction(input):parseDeviceAction(input);let writeAttempted=false;const finish=async(value:PersonalState)=>{if(actor==='device'&&value.connected)await db.prepare('UPDATE personal_repository_state SET last_seen_at=? WHERE user_id=? AND id=? AND archived_at IS NULL AND json_extract(payload_json,\'$.connected\')=1 AND json_extract(payload_json,\'$.epoch\')=?').bind(now,c.ownerId,c.deviceId,value.epoch).run();return value;};for(let attempt=0;attempt<3;attempt++){
  const {state,row}=await current(db,c);
  const rejectPure=(message:string,status:number):never=>{const knownRequest='requestId'in action&&state.requests.some(request=>request.id===action.requestId);throw !writeAttempted&&!knownRequest?new PersonalRequestRejectedError(message,status):new RequestError(message,status);};
- let projectRevision:number|undefined;let framing:ProjectFraming|undefined;let repositoryKeys:string[]|undefined;
+ let projectRevision:number|undefined;let framing:ProjectFraming|undefined;let repositoryKeys:string[]|undefined;let syncTargets:ProjectSyncScope[]|undefined;
+ if(action.action==='sync-now'||action.action==='sync-observation'||action.action==='poll'&&state.projectSync){
+  const workspace=await readCurrent(db,c.ownerId,now);
+  projectRevision=workspace.revision;
+  syncTargets=currentSyncScopes(workspace.workspace,action.action==='sync-now'?new Set(state.repositories.map(repository=>repository.key)):undefined);
+  if(action.action==='poll'&&state.projectSync){
+   state.projectSync.targets=state.projectSync.targets.filter(target=>syncTargets?.some(scope=>scope.projectId===target.projectId&&sameSyncFolders(scope.repositoryKeys,target.repositoryKeys)));
+   state.projectSync.observations=state.projectSync.observations.filter(entry=>state.projectSync?.targets.some(target=>target.projectId===entry.projectId&&sameSyncFolders(target.repositoryKeys,entry.folders.map(folder=>folder.key))));
+   if(state.projectSync.targets.length===0)delete state.projectSync;
+  }
+ }
  // Policy membership follows the current project; the revision fence prevents stale poll projection.
  if(actor==='device'&&action.action==='poll'&&state.policies?.length){const workspace=await readCurrent(db,c.ownerId,now);projectRevision=workspace.revision;const policies=new Map<string,PersonalState['policies'][number]>();for(const policy of [...state.policies].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))){if(policies.has(policy.projectId))continue;const project=workspace.workspace.projects.find(project=>project.id===policy.projectId);const keys=project?.personalRepositoryKeys??(project?.personalRepositoryKey?[project.personalRepositoryKey]:[]);if(!project||project.archivedAt!==null||!keys.length)policy.enabled=false;else{policy.repositoryKey=keys[0];policy.repositoryKeys=[...keys];}policies.set(policy.projectId,policy);}state.policies=[...policies.values()];}
  // Framing is projected server-side so clients cannot supply a different project reference.
@@ -49,7 +68,7 @@ export async function changePersonalState(db:SqlDatabase,c:PersonalConnectorConf
   projectRevision=workspace.revision;if(action.action==='brief'||action.action==='auto-brief')framing=projectFraming(workspace.workspace,projectFor,workspace.revision);}
  if(actor==='owner'&&action.action==='ack'&&!await savedResultMatches(db,c.ownerId,action,state))throw new RequestError('Save this report to its project before acknowledging it.',409);
  if(actor==='device'&&action.action==='complete'){const prior=state.requests.find(j=>j.id===action.requestId);if(prior?.status==='completed'){if(prior.kind==='analyze'&&action.report&&prior.reportSha256===await contentHash(canonical(action.report))||prior.kind==='brief'&&action.briefing&&prior.reportSha256===await contentHash(canonical(action.briefing))||prior.kind==='browse'&&action.repositories&&canonical(state.repositories)===canonical(action.repositories))return finish(state);throw new RequestError('Completion differs from the recorded result.',409);}}
- let next:PersonalState=(()=>{try{return transitionPersonalState(state,action,now,actor,{framing,repositoryKeys});}catch(error){return rejectPure(error instanceof Error?error.message:'Personal PC request is invalid.',409);}})();
+ let next:PersonalState=(()=>{try{return transitionPersonalState(state,action,now,actor,{framing,repositoryKeys,syncTargets});}catch(error){return rejectPure(error instanceof Error?error.message:'Personal PC request is invalid.',409);}})();
  for(const job of next.requests){const result=job.report??job.briefing;if(result&&!job.reportSha256)job.reportSha256=await contentHash(canonical(result));}
  next=validatePersonalState(next);const payload=canonical(next),hash=await contentHash(payload);
  if(row&&payload===row.payload_json)return finish(next);
@@ -63,7 +82,8 @@ export async function changePersonalState(db:SqlDatabase,c:PersonalConnectorConf
 /** Device projection: the claimed job travels with its server-projected framing; policies tell the device which repositories may be briefed automatically. */
 export function personalDeviceView(s:PersonalState){
  const claimed=s.requests.find(j=>j.status==='claimed'&&(j.kind!=='brief'||j.framing)&&personalCompanionCanRun(j.kind,s.companion))??null;
+ const projectSyncTargets=s.connected&&(s.companion?.protocol??0)>=PROJECT_SYNC_PROTOCOL?s.projectSync?.targets:undefined;
  const job:PersonalJob|null=claimed?(({report,briefing,...rest})=>{void report;void briefing;return rest;})(claimed):null;
- return{job,state:{connected:s.connected,epoch:s.epoch},activeJobs:s.requests.filter(j=>['queued','claimed','cancelled','failed'].includes(j.status)).map(j=>({id:j.id,status:j.status})),
+ return{job,state:{connected:s.connected,epoch:s.epoch},...(projectSyncTargets?{projectSyncTargets}:{}),activeJobs:s.requests.filter(j=>['queued','claimed','cancelled','failed'].includes(j.status)).map(j=>({id:j.id,status:j.status})),
   policies:(s.policies??[]).filter(p=>p.enabled&&(p.repositoryKeys??[p.repositoryKey]).every(key=>s.repositories.some(repository=>repository.key===key))).map(({projectId,repositoryKey,repositoryKeys,provider,minIntervalMinutes,lastBriefAt,lastAttemptAt,lastFingerprint})=>({projectId,repositoryKey,repositoryKeys:repositoryKeys??[repositoryKey],provider,minIntervalMinutes,lastBriefAt,lastAttemptAt,lastFingerprint}))};
 }
